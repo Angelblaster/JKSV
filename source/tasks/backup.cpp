@@ -10,11 +10,17 @@
 #include "ui/PopMessageManager.hpp"
 
 #include <cstring>
+#include <memory>
+#include <string>
+#include <string_view>
 
 namespace
 {
     // This is used in various places for appending and checking.
     constexpr const char *STRING_ZIP_EXT = ".zip";
+
+    // Temporary ZIP used when a folder backup is uploaded or patched manually.
+    constexpr const char *PATH_UPLOAD_TEMP = "sdmc:/jksv_upload.zip";
 
     // I got tired of typing out the DEFAULT_TICKS.
     constexpr int POP_TICKS = ui::PopMessageManager::DEFAULT_TICKS;
@@ -22,6 +28,9 @@ namespace
 
 // Definitions at bottom.
 static void auto_backup(sys::ProgressTask *task, BackupMenuState::TaskData taskData);
+static bool has_zip_extension(const fslib::Path &path);
+static bool zip_backup_folder(const fslib::Path &folder, const fslib::Path &zipPath, sys::ProgressTask *task);
+static bool add_folder_to_zip(const fslib::Path &source, size_t rootLength, fs::MiniZip &zip, sys::ProgressTask *task);
 static bool read_and_process_meta(const fslib::Path &targetDir, BackupMenuState::TaskData taskData, sys::ProgressTask *task);
 static bool read_and_process_meta(fs::MiniUnzip &unzip, BackupMenuState::TaskData taskData, sys::ProgressTask *task);
 static void write_meta_file(const fslib::Path &target, const FsSaveDataInfo *saveInfo);
@@ -126,8 +135,29 @@ void tasks::backup::create_new_backup_remote(sys::threadpool::JobData taskData)
     if (error::is_null(task)) { return; }
     else if (error::is_null({user, titleInfo, remote, saveInfo})) { TASK_FINISH_RETURN(task); }
 
-    // This path is conditional and changes depending on whether or not the keep local option is toggled.
-    const fslib::Path zipPath{keepLocal ? path : BACKUP_PATH};
+    // The remote copy is always a ZIP. The local copy is only kept as a ZIP when its path has the extension (ZIP export
+    // enabled or typed by the user). Otherwise it's kept as an unpacked folder and a temporary ZIP is used for the upload.
+    const bool hasLocalPath = keepLocal && path.is_valid();
+    const bool localIsZip   = hasLocalPath && has_zip_extension(path);
+    const bool localFolder  = hasLocalPath && !localIsZip;
+
+    // This path is conditional and changes depending on whether or not the local copy is the ZIP itself.
+    const fslib::Path zipPath{localIsZip ? path : BACKUP_PATH};
+
+    // Prepare the local folder the same way a local backup does.
+    if (localFolder)
+    {
+        const bool needsDir    = !fslib::directory_exists(path);
+        const bool createError = needsDir && error::fslib(fslib::create_directory(path));
+        if (needsDir && createError)
+        {
+            const char *popErrorCreating = strings::get_by_name(strings::names::BACKUPMENU_POPS, 5);
+            ui::PopMessageManager::push_message(POP_TICKS, popErrorCreating);
+            TASK_FINISH_RETURN(task);
+        }
+
+        write_meta_file(path, saveInfo);
+    }
 
     // Attempt to open the ZIP.
     fs::MiniZip zip{zipPath};
@@ -138,10 +168,11 @@ void tasks::backup::create_new_backup_remote(sys::threadpool::JobData taskData)
         TASK_FINISH_RETURN(task);
     }
 
-    // Write meta, backup
+    // Write meta, backup. The save is only mounted once for both copies.
     write_meta_zip(zip, saveInfo);
     {
         auto scopedMount = create_scoped_mount(saveInfo);
+        if (localFolder) { fs::copy_directory(fs::DEFAULT_SAVE_ROOT, path, task); }
         fs::copy_directory_to_zip(fs::DEFAULT_SAVE_ROOT, zip, task);
     }
     zip.close();
@@ -155,8 +186,10 @@ void tasks::backup::create_new_backup_remote(sys::threadpool::JobData taskData)
 
     // Upload the file.
     const bool uploaded = remote->upload_file(zipPath, remoteName, task);
-    // Delete if desired.
-    const bool deleteError = uploaded && !keepLocal && error::fslib(fslib::delete_file(zipPath));
+    // A local ZIP is the backup itself and stays. The temporary ZIP is deleted once it's uploaded, or always when the
+    // folder copy holds the backup. Without a local copy, a failed upload leaves the temporary ZIP behind like before.
+    const bool deleteTemp  = !localIsZip && (uploaded || localFolder);
+    const bool deleteError = deleteTemp && error::fslib(fslib::delete_file(zipPath));
     if (!uploaded || deleteError)
     {
         const char *popErrorUploading = strings::get_by_name(strings::names::BACKUPMENU_POPS, 10);
@@ -572,16 +605,31 @@ void tasks::backup::upload_backup(sys::threadpool::JobData taskData)
     if (error::is_null(task)) { return; }
     else if (error::is_null({spawningState, remote})) { TASK_FINISH_RETURN(task); }
 
+    // Folder backups are compressed to a temporary ZIP first. The remote copy is always <name>.zip.
+    const bool isFolder = fslib::directory_exists(path);
+    std::string remoteName{path.get_filename()};
+    if (isFolder) { remoteName += STRING_ZIP_EXT; }
+
+    const fslib::Path tempPath{PATH_UPLOAD_TEMP};
+    if (isFolder && !zip_backup_folder(path, tempPath, task))
+    {
+        const char *popErrorCreating = strings::get_by_name(strings::names::BACKUPMENU_POPS, 5);
+        ui::PopMessageManager::push_message(POP_TICKS, popErrorCreating);
+        if (fslib::file_exists(tempPath)) { error::fslib(fslib::delete_file(tempPath)); }
+        TASK_FINISH_RETURN(task);
+    }
+    const fslib::Path &source = isFolder ? tempPath : path;
+
     // Scoped status update.
     {
-        const char *filename     = path.get_filename();
         const char *statusFormat = strings::get_by_name(strings::names::IO_STATUSES, 5);
-        std::string status       = stringutil::get_formatted_string(statusFormat, filename);
+        std::string status       = stringutil::get_formatted_string(statusFormat, remoteName.c_str());
         task->set_status(status);
     }
 
     // The backup menu should've made sure the remote is pointing to the correct location.
-    const bool uploaded = remote->upload_file(path, path.get_filename(), task);
+    const bool uploaded = remote->upload_file(source, remoteName, task);
+    if (isFolder) { error::fslib(fslib::delete_file(tempPath)); }
     if (!uploaded)
     {
         // We're going to pop the error, but not return since we're at the end of the function anyway.
@@ -616,15 +664,28 @@ void tasks::backup::patch_backup(sys::threadpool::JobData taskData)
     if (error::is_null(task)) { return; }
     else if (error::is_null({remoteItem, spawningState, remote})) { TASK_FINISH_RETURN(task); }
 
+    // Folder backups are compressed to a temporary ZIP first, same as a new upload.
+    const bool isFolder = fslib::directory_exists(path);
+    const fslib::Path tempPath{PATH_UPLOAD_TEMP};
+    if (isFolder && !zip_backup_folder(path, tempPath, task))
+    {
+        const char *popErrorCreating = strings::get_by_name(strings::names::BACKUPMENU_POPS, 5);
+        ui::PopMessageManager::push_message(POP_TICKS, popErrorCreating);
+        if (fslib::file_exists(tempPath)) { error::fslib(fslib::delete_file(tempPath)); }
+        TASK_FINISH_RETURN(task);
+    }
+    const fslib::Path &source = isFolder ? tempPath : path;
+
     // Status.
     {
-        const char *filename     = path.get_filename();
+        const char *itemName     = remoteItem->get_name().data();
         const char *statusFormat = strings::get_by_name(strings::names::IO_STATUSES, 5);
-        std::string status       = stringutil::get_formatted_string(statusFormat, filename);
+        std::string status       = stringutil::get_formatted_string(statusFormat, itemName);
         task->set_status(status);
     }
 
-    remote->patch_file(remoteItem, path, task);
+    remote->patch_file(remoteItem, source, task);
+    if (isFolder) { error::fslib(fslib::delete_file(tempPath)); }
     task->complete();
 }
 
@@ -646,7 +707,6 @@ static void auto_backup(sys::ProgressTask *task, BackupMenuState::TaskData taskD
     // Config
     const bool autoUpload = config::get_by_key(config::keys::AUTO_UPLOAD);
     const bool exportZip  = config::get_by_key(config::keys::EXPORT_TO_ZIP);
-    const bool zip        = autoUpload || exportZip;
 
     // Invalid, bail.
     if (error::is_null(task)) { return; }
@@ -659,23 +719,23 @@ static void auto_backup(sys::ProgressTask *task, BackupMenuState::TaskData taskD
         if (!scopedMount.is_open() || !hasData) { return; }
     }
 
-    // Generate the backup name.
+    // Generate the backup name. The remote copy is always a ZIP, the local copy follows the ZIP export setting.
     const char *safeNickname     = user->get_path_safe_nickname();
     const std::string dateString = stringutil::get_date_string();
     std::string backupName       = stringutil::get_formatted_string("AUTO - %s - %s", safeNickname, dateString.c_str());
-    if (zip) { backupName += STRING_ZIP_EXT; }
+    const std::string localName  = exportZip ? backupName + STRING_ZIP_EXT : backupName;
 
     // Tell the backup function it shouldn't kill the task.
     taskData->killTask = false;
 
     // Store and swap the path so we don't lose the original.
     fslib::Path originalPath = std::move(path);
-    path                     = basePath / backupName;
+    path                     = basePath / localName;
 
     if (autoUpload && remote)
     {
         // Store this for uploading.
-        taskData->remoteName = std::move(backupName);
+        taskData->remoteName = backupName + STRING_ZIP_EXT;
 
         // Create the auto backup.
         tasks::backup::create_new_backup_remote(taskData);
@@ -833,4 +893,81 @@ static fs::ScopedSaveMount create_scoped_mount(const FsSaveDataInfo *saveInfo)
 
     // Return it.
     return saveMount;
+}
+
+static bool has_zip_extension(const fslib::Path &path)
+{
+    // Same check the rest of the backup code uses.
+    const std::string pathString = path.string();
+    return pathString.find(STRING_ZIP_EXT) != pathString.npos;
+}
+
+static bool zip_backup_folder(const fslib::Path &folder, const fslib::Path &zipPath, sys::ProgressTask *task)
+{
+    fs::MiniZip zip{zipPath};
+    if (!zip.is_open()) { return false; }
+
+    // Entry names are cut down to what follows the folder itself.
+    const size_t rootLength = folder.string().length();
+    const bool zipped       = add_folder_to_zip(folder, rootLength, zip, task);
+    zip.close();
+
+    return zipped;
+}
+
+static bool add_folder_to_zip(const fslib::Path &source, size_t rootLength, fs::MiniZip &zip, sys::ProgressTask *task)
+{
+    // Same buffer size the save data ZIP code uses.
+    static constexpr size_t SIZE_BUFFER = 0x10000;
+
+    fslib::Directory sourceDir{source};
+    if (error::fslib(sourceDir.is_open())) { return false; }
+
+    const char *statusFormat = strings::get_by_name(strings::names::IO_STATUSES, 1);
+    for (const fslib::DirectoryEntry &entry : sourceDir)
+    {
+        const fslib::Path fullSource{source / entry};
+        const std::string sourceString = fullSource.string();
+
+        // This leaves "/dir/file". MiniZip drops everything up to the first slash, so the entry is stored as "dir/file",
+        // the same way backups made straight from save data are. The meta file ends up at the root where restoring looks.
+        const std::string_view entryName = std::string_view{sourceString}.substr(rootLength);
+
+        if (entry.is_directory())
+        {
+            zip.add_directory(entryName);
+            if (!add_folder_to_zip(fullSource, rootLength, zip, task)) { return false; }
+            continue;
+        }
+
+        fslib::File sourceFile{fullSource, FsOpenMode_Read};
+        if (error::fslib(sourceFile.is_open()) || !zip.open_new_file(entryName)) { return false; }
+
+        const int64_t fileSize = sourceFile.get_size();
+        if (task)
+        {
+            const std::string status = stringutil::get_formatted_string(statusFormat, sourceString.c_str());
+            task->set_status(status);
+            task->reset(static_cast<double>(fileSize));
+        }
+
+        auto buffer = std::make_unique<sys::Byte[]>(SIZE_BUFFER);
+        for (int64_t written = 0; written < fileSize;)
+        {
+            const ssize_t readSize = sourceFile.read(buffer.get(), SIZE_BUFFER);
+            const bool readError   = readSize <= 0;
+            if (readError || !zip.write(buffer.get(), readSize))
+            {
+                zip.close_current_file();
+                return false;
+            }
+
+            written += readSize;
+            if (task) { task->update_current(static_cast<double>(written)); }
+        }
+
+        if (!zip.close_current_file()) { return false; }
+    }
+
+    return true;
 }

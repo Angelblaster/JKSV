@@ -273,10 +273,10 @@ void BackupMenuState::name_and_create_backup()
     // Remote storage pointer. This is only used for testing if it's valid at this point.
     remote::Storage *remote = remote::get_remote_storage();
 
-    // Config needed.
+    // Config needed. ZIP export only decides the local format. Remote backups are always ZIP.
     const bool autoName   = config::get_by_key(config::keys::AUTO_NAME_BACKUPS);
     const bool autoUpload = config::get_by_key(config::keys::AUTO_UPLOAD);
-    const bool exportZip  = autoUpload || config::get_by_key(config::keys::EXPORT_TO_ZIP);
+    const bool exportZip  = config::get_by_key(config::keys::EXPORT_TO_ZIP);
 
     // Input.
     const bool zrHeld = input::button_held(HidNpadButton_ZR);
@@ -319,9 +319,15 @@ void BackupMenuState::name_and_create_backup()
     // Send the signal that the backup task should signal completion.
     m_dataStruct->killTask = true;
 
-    // Check for and append zip extension if needed.
+    // Check for the zip extension.
     const bool hasZipExt = std::strstr(name, STRING_ZIP_EXT); // This might not be the best check.
-    const bool needsZip  = !hasZipExt && (autoUpload || exportZip);
+
+    // The remote copy is always a ZIP, so its name always gets the extension.
+    std::string remoteName{name};
+    if (!hasZipExt) { remoteName += STRING_ZIP_EXT; }
+
+    // The local copy is a folder unless ZIP export is enabled or the extension was typed.
+    const bool needsZip = !hasZipExt && exportZip;
     if (needsZip) { std::strncat(name, STRING_ZIP_EXT, SIZE_NAME_LENGTH); }
 
     // This is used by both if the keep local is enabled anyway.
@@ -330,7 +336,7 @@ void BackupMenuState::name_and_create_backup()
     if (autoUpload && remote) // If both autoUpload and remote is valid.
     {
         // Set the name.
-        m_dataStruct->remoteName = name;
+        m_dataStruct->remoteName = std::move(remoteName);
 
         // Start the process.
         ProgressState::create_push_fade(tasks::backup::create_new_backup_remote, m_dataStruct);
@@ -494,30 +500,35 @@ void BackupMenuState::upload_backup()
     // Our final target.
     fslib::Path target{m_directoryPath / m_directoryListing[entry.index]};
 
-    // If it's a directory, pop and bail. Only zip can be uploaded because it's simpler that way.
+    // Folder backups are compressed to a temporary ZIP by the task, so the remote copy is always <name>.zip.
     const bool isDir = fslib::directory_exists(target);
-    if (isDir)
+    if (isDir && !fs::directory_has_contents(target))
     {
-        const char *popNotZip = strings::get_by_name(strings::names::BACKUPMENU_POPS, 13);
-        ui::PopMessageManager::push_message(POP_TICKS, popNotZip);
+        const char *popEmpty = strings::get_by_name(strings::names::BACKUPMENU_POPS, 1);
+        ui::PopMessageManager::push_message(POP_TICKS, popEmpty);
         return;
     }
+
+    std::string remoteName{target.get_filename()};
+    if (isDir) { remoteName += ".zip"; }
 
     // Move our final path to our data struct.
     m_dataStruct->path = std::move(target);
 
-    // Grab the name of the target. If it already exists, patch. If not, new upload.
-    const std::string_view itemName = m_dataStruct->path.get_filename();
-    const bool exists               = remote->file_exists(itemName);
+    // If the remote name already exists, patch. If not, new upload.
+    const bool exists = remote->file_exists(remoteName);
     if (exists)
     {
         // This is needed, since we're patching and overwriting something.
         const bool holdRequired = config::get_by_key(config::keys::HOLD_FOR_OVERWRITE);
 
-        // Get the target.
-        remote::Item *remoteItem = remote->get_file_by_name(itemName);
-        const char *queryFormat  = strings::get_by_name(strings::names::BACKUPMENU_CONFS, 0);
-        const char *itemName     = remoteItem->get_name().data();
+        // Get the target. The patch task reads it from the data struct, so it has to be set here.
+        remote::Item *remoteItem = remote->get_file_by_name(remoteName);
+        if (error::is_null(remoteItem)) { return; }
+        m_dataStruct->remoteItem = remoteItem;
+
+        const char *queryFormat = strings::get_by_name(strings::names::BACKUPMENU_CONFS, 0);
+        const char *itemName    = remoteItem->get_name().data();
 
         // Confirmation string.
         std::string query = stringutil::get_formatted_string(queryFormat, itemName);

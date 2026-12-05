@@ -85,6 +85,11 @@ void tasks::mainmenu::backup_all_for_all_remote(sys::threadpool::JobData taskDat
     backupStruct->task     = task;
     backupStruct->killTask = false;
 
+    // The local copy needs a path when it's kept. ZIP export decides whether it's a ZIP or a folder.
+    const fslib::Path workDir{config::get_working_directory()};
+    const bool keepLocal = config::get_by_key(config::keys::KEEP_LOCAL_BACKUPS);
+    const bool exportZip = config::get_by_key(config::keys::EXPORT_TO_ZIP);
+
     const data::UserList &userList = castData->userList;
     for (data::User *user : userList)
     {
@@ -107,7 +112,23 @@ void tasks::mainmenu::backup_all_for_all_remote(sys::threadpool::JobData taskDat
             data::TitleInfo *titleInfo   = data::get_title_info_by_id(applicationID);
             if (error::is_null(titleInfo)) { continue; }
 
-            backupStruct->titleInfo = titleInfo;
+            backupStruct->titleInfo      = titleInfo;
+            const char *pathSafe         = user->get_path_safe_nickname();
+            const std::string dateString = stringutil::get_date_string();
+            if (keepLocal)
+            {
+                const fslib::Path localDir{workDir / titleInfo->get_path_safe_title()};
+                const bool localExists = fslib::directory_exists(localDir);
+                const bool createError = !localExists && error::fslib(fslib::create_directories_recursively(localDir));
+                if (!localExists && createError) { continue; }
+
+                const std::string name = stringutil::get_formatted_string("%s - %s", pathSafe, dateString.c_str());
+                fslib::Path finalTarget{localDir / name};
+                if (exportZip) { finalTarget += ".zip"; }
+
+                backupStruct->path = std::move(finalTarget);
+            }
+
             const std::string_view remoteTitle =
                 remote->supports_utf8() ? titleInfo->get_title() : titleInfo->get_path_safe_title();
             const bool exists  = remote->directory_exists(remoteTitle);
@@ -117,10 +138,8 @@ void tasks::mainmenu::backup_all_for_all_remote(sys::threadpool::JobData taskDat
             remote::Item *targetDir = remote->get_directory_by_name(remoteTitle);
             remote->change_directory(targetDir);
 
-            const char *pathSafe         = user->get_path_safe_nickname();
-            const std::string dateString = stringutil::get_date_string();
-            std::string remoteName       = stringutil::get_formatted_string("%s - %s.zip", pathSafe, dateString.c_str());
-            backupStruct->remoteName     = std::move(remoteName);
+            std::string remoteName   = stringutil::get_formatted_string("%s - %s.zip", pathSafe, dateString.c_str());
+            backupStruct->remoteName = std::move(remoteName);
 
             tasks::backup::create_new_backup_remote(backupStruct);
             remote->return_to_root();
