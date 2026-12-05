@@ -1,0 +1,36 @@
+name: Build JKSV
+
+on:
+  push:
+    paths-ignore:
+      - "**.MD"
+      - "**.md"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    # Same devkitA64/libnx/portlibs image the local test build used.
+    container: devkitpro/devkita64:20260219
+
+    steps:
+      - name: Checkout (FsLib, SDLLib submodules included)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Build
+        run: make -j"$(nproc)"
+
+      - name: Package
+        run: |
+          echo "SHORT_SHA=$(echo "$GITHUB_SHA" | cut -c1-7)" >> "$GITHUB_ENV"
+          mkdir -p dist/switch
+          cp JKSV.nro dist/switch/JKSV.nro
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: JKSV-${{ env.SHORT_SHA }}
+          path: dist/
+          if-no-files-found: error
