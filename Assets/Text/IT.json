@@ -91,6 +91,32 @@
         "5: Scrittura sul sistema disabilitata!",
         "6: Eliminazione di file dalle partizioni di sistema disabilitata!"
     ],
+    "FolderBackupConfirmations": [
+        "0: Are you sure you want to remove #%s# from the list? Backups that were already made are kept.",
+        "1: Are you sure you want to back up every folder in the list?"
+    ],
+    "FolderBackupGuides": [
+        "0: [A] Select   [Y] Backup All   [X] Remove   [B] Back",
+        "1: [A] Open   [X] Register This Folder   [B] Up   [-] Close"
+    ],
+    "FolderBackupKeyboard": [
+        "0: Enter a name for this folder."
+    ],
+    "FolderBackupMenu": [
+        "0: SD Folder Backup",
+        "1: + Register New Folder",
+        "2: Register This Folder: %s",
+        "3: .. (Parent Folder)"
+    ],
+    "FolderBackupPops": [
+        "0: #%s# registered!",
+        "1: This folder can't be used!",
+        "2: This folder is already registered!",
+        "3: Folder is empty or missing!",
+        "4: Error restoring backup!",
+        "5: No folders are registered!",
+        "6: Folders backed up: %i / Failed: %i"
+    ],
     "GeneralPops": [
         "0: Impossibile uscire da JKSV mentre ci sono attività in corso!"
     ],

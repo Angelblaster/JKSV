@@ -33,6 +33,9 @@ class ExtrasMenuState final : public BaseState
         /// @brief Control guider for bottom right corner.
         std::shared_ptr<ui::ControlGuide> m_controlGuide{};
 
+        /// @brief Index of the SD folder backup option. It's added after the options read from the strings.
+        int m_folderBackupIndex = -1;
+
         /// @brief Creates and loads the menu strings.
         void initialize_menu();
 
@@ -56,4 +59,7 @@ class ExtrasMenuState final : public BaseState
 
         /// @brief Terminates a process.
         void terminate_process();
+
+        /// @brief Opens the list of SD card folders registered for backing up.
+        void sd_folder_backup();
 };

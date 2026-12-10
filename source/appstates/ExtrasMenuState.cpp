@@ -1,6 +1,7 @@
 #include "appstates/ExtrasMenuState.hpp"
 
 #include "appstates/FileModeState.hpp"
+#include "appstates/FolderSelectState.hpp"
 #include "appstates/MainMenuState.hpp"
 #include "data/data.hpp"
 #include "error.hpp"
@@ -53,9 +54,13 @@ void ExtrasMenuState::update()
     m_extrasMenu->update(hasFocus);
     m_controlGuide->update(hasFocus);
 
-    if (aPressed)
+    // The SD folder backup option is added after the ones read from the strings, so its index isn't fixed.
+    const int selected = m_extrasMenu->get_selected();
+
+    if (aPressed && selected == m_folderBackupIndex) { ExtrasMenuState::sd_folder_backup(); }
+    else if (aPressed)
     {
-        switch (m_extrasMenu->get_selected())
+        switch (selected)
         {
             case REINIT_DATA:       ExtrasMenuState::reinitialize_data(); break;
             case SD_TO_SD_BROWSER:  ExtrasMenuState::sd_to_sd_browser(); break;
@@ -87,10 +92,16 @@ void ExtrasMenuState::initialize_menu()
 {
     if (!m_extrasMenu) { m_extrasMenu = ui::Menu::create(32, 10, 1000, 23, 555); }
 
+    int optionCount{};
     for (int i = 0; const char *option = strings::get_by_name(strings::names::EXTRASMENU_MENU, i); i++)
     {
         m_extrasMenu->add_option(option);
+        ++optionCount;
     }
+
+    // This one comes from its own string group so the original menu's strings don't need to be touched.
+    m_extrasMenu->add_option(strings::get_by_name(strings::names::FOLDERBACKUP_MENU, 0));
+    m_folderBackupIndex = optionCount;
 }
 
 void ExtrasMenuState::reinitialize_data() { data::launch_initialization(true, finish_reinitialization); }
@@ -130,6 +141,8 @@ void ExtrasMenuState::user_to_sd()
 }
 
 void ExtrasMenuState::terminate_process() {}
+
+void ExtrasMenuState::sd_folder_backup() { FolderSelectState::create_and_push(); }
 
 static void finish_reinitialization()
 {

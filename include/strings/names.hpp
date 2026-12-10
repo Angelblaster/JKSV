@@ -17,6 +17,11 @@ namespace strings::names
     inline constexpr std::string_view FILEOPTION_MESSAGES   = "FileOptionMessages";
     inline constexpr std::string_view FILEOPTION_STATUS     = "FileOptionStatus";
     inline constexpr std::string_view FILEOPTION_POPS       = "FileOptionPops";
+    inline constexpr std::string_view FOLDERBACKUP_CONFS    = "FolderBackupConfirmations";
+    inline constexpr std::string_view FOLDERBACKUP_GUIDES   = "FolderBackupGuides";
+    inline constexpr std::string_view FOLDERBACKUP_KEYBOARD = "FolderBackupKeyboard";
+    inline constexpr std::string_view FOLDERBACKUP_MENU     = "FolderBackupMenu";
+    inline constexpr std::string_view FOLDERBACKUP_POPS     = "FolderBackupPops";
     inline constexpr std::string_view GENERAL_POPS          = "GeneralPops";
     inline constexpr std::string_view GOOGLE_DRIVE          = "GoogleDriveStrings";
     inline constexpr std::string_view HOLDING_STRINGS       = "HoldingStrings";
