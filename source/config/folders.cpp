@@ -45,8 +45,8 @@ namespace
 } // namespace
 
 // Definitions at bottom.
-static void load_if_needed();
-static void save();
+static void load_list_if_needed();
+static void save_list();
 static std::string normalize_path(std::string_view path);
 static bool equals_ignore_case(std::string_view a, std::string_view b) noexcept;
 static bool is_same_or_inside(std::string_view path, std::string_view parent) noexcept;
@@ -57,7 +57,7 @@ static bool name_is_taken(const config::folders::Entry &entry);
 std::vector<config::folders::Entry> config::folders::get_list()
 {
     std::lock_guard listGuard{s_listMutex};
-    load_if_needed();
+    load_list_if_needed();
     return s_entries;
 }
 
@@ -83,19 +83,19 @@ bool config::folders::is_registered(std::string_view path)
     if (normalized.empty()) { return false; }
 
     std::lock_guard listGuard{s_listMutex};
-    load_if_needed();
+    load_list_if_needed();
 
     auto is_match = [&](const Entry &entry) { return equals_ignore_case(entry.path, normalized); };
     return std::find_if(s_entries.begin(), s_entries.end(), is_match) != s_entries.end();
 }
 
-config::folders::AddResult config::folders::add(std::string_view name, std::string_view path)
+config::folders::AddResult config::folders::add_folder(std::string_view name, std::string_view path)
 {
     if (name.empty() || !config::folders::is_allowed_path(path)) { return AddResult::Invalid; }
     else if (config::folders::is_registered(path)) { return AddResult::Duplicate; }
 
     std::lock_guard listGuard{s_listMutex};
-    load_if_needed();
+    load_list_if_needed();
 
     // Two folders sharing a name would end up sharing their backup directories too.
     const std::string baseName{name};
@@ -104,25 +104,25 @@ config::folders::AddResult config::folders::add(std::string_view name, std::stri
     if (name_is_taken(newEntry)) { return AddResult::Invalid; }
 
     s_entries.push_back(std::move(newEntry));
-    save();
+    save_list();
     ++s_revision;
 
     return AddResult::Added;
 }
 
-void config::folders::remove(std::string_view path)
+void config::folders::remove_folder(std::string_view path)
 {
     const std::string normalized = normalize_path(path);
 
     std::lock_guard listGuard{s_listMutex};
-    load_if_needed();
+    load_list_if_needed();
 
     auto is_match  = [&](const Entry &entry) { return equals_ignore_case(entry.path, normalized); };
     auto findEntry = std::find_if(s_entries.begin(), s_entries.end(), is_match);
     if (findEntry == s_entries.end()) { return; }
 
     s_entries.erase(findEntry);
-    save();
+    save_list();
     ++s_revision;
 }
 
@@ -139,7 +139,7 @@ std::string config::folders::get_remote_directory_name(const Entry &entry, bool 
 
 //                      ---- Static functions ----
 
-static void load_if_needed()
+static void load_list_if_needed()
 {
     if (s_loaded) { return; }
     s_loaded = true;
@@ -169,7 +169,7 @@ static void load_if_needed()
     }
 }
 
-static void save()
+static void save_list()
 {
     json::Object root = json::new_object(json_object_new_array);
     if (!root) { return; }

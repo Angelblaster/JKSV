@@ -43,10 +43,10 @@ namespace config::folders
     /// @brief Registers a folder and saves the list.
     /// @param name Name to show in menus. A number is appended if it's already in use.
     /// @param path Full path of the folder.
-    AddResult add(std::string_view name, std::string_view path);
+    AddResult add_folder(std::string_view name, std::string_view path);
 
     /// @brief Removes the folder registered with path and saves the list. Backups that already exist aren't touched.
-    void remove(std::string_view path);
+    void remove_folder(std::string_view path);
 
     /// @brief Returns the name of the directory the entry's backups are kept in inside of JKSV's working directory.
     /// @note This is always safe to use with the SD card.

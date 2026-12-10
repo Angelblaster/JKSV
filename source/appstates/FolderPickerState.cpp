@@ -209,7 +209,7 @@ void FolderPickerState::register_current()
     const bool named = keyboard::get_input(SwkbdType_Normal, defaultName, keyboardHeader, name, SIZE_NAME_LENGTH);
     if (!named) { return; }
 
-    switch (config::folders::add(name, m_currentPath))
+    switch (config::folders::add_folder(name, m_currentPath))
     {
         case config::folders::AddResult::Added:
         {

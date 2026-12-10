@@ -409,7 +409,7 @@ void tasks::folderbackup::unregister_folder(sys::threadpool::JobData taskData)
     if (error::is_null(task)) { return; }
 
     // The state that spawned this notices the list changed on its own.
-    config::folders::remove(castData->path);
+    config::folders::remove_folder(castData->path);
 
     task->complete();
 }
