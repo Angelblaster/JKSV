@@ -455,12 +455,15 @@ static bool backup_to_local(const fslib::Path &source, const fslib::Path &target
         if (!parentExists) { error::fslib(fslib::create_directories_recursively(parent)); }
     }
 
+    // If a folder backup with this name was already there, it's left alone if this fails. It was a good backup before.
+    const bool folderExisted = !isZip && fslib::directory_exists(target);
+
     const bool created = isZip ? fs::zip_folder(source, target, task) : fs::copy_folder(source, target, task);
     if (created) { return true; }
 
     // Half of a backup shouldn't be left behind looking like a good one.
     if (isZip) { delete_if_exists(target); }
-    else if (fslib::directory_exists(target)) { error::fslib(fslib::delete_directory_recursively(target)); }
+    else if (!folderExisted && fslib::directory_exists(target)) { error::fslib(fslib::delete_directory_recursively(target)); }
 
     pop_message(strings::names::BACKUPMENU_POPS, POP_ERROR_CREATING);
     return false;
